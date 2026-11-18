@@ -1,4 +1,7 @@
 from auth import get_current_user
+import json
+from fastapi.encoders import jsonable_encoder
+from redis_client import redis_client
 from models import UserTable
 from fastapi import APIRouter, HTTPException, status, Depends
 from schemas import SWorkoutAdd
@@ -9,9 +12,16 @@ router = APIRouter(
     tags=["Workouts"]
 )
 
+async def clear_workouts_cache(user_id: int):
+    pattern=f"workouts:{user_id}:*"
+    keys=await redis_client.keys(pattern)
+    if keys:
+        await redis_client.delete(*keys)
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def add_workout(workout: SWorkoutAdd, current_user: UserTable=Depends(get_current_user)):
     workout_id = await WorkoutRepository.add_workout(workout, current_user.id)
+    await clear_workouts_cache(current_user.id)
     return {"ok": True, "workout_id": workout_id}
 
 @router.get("")
@@ -22,14 +32,25 @@ async def get_workouts(
     title: str | None=None,
     search: str |None=None
 ):
-    workouts = await WorkoutRepository.get_workouts(
-        user_id=current_user.id,
-        limit=limit,
-        offset=offset,
-        title=title,
-        search=search
-    )
-    return workouts
+    cache_key=f"workouts:{current_user.id}:{limit}:{offset}:{title}:{search}"
+    cached_data=await redis_client.get(cache_key)
+    if cached_data is not None:
+        print("CACHE HIT")
+        return json.loads(cached_data)
+    else:
+        print("CACHE MISS")
+
+        workouts = await WorkoutRepository.get_workouts(
+            user_id=current_user.id,
+            limit=limit,
+            offset=offset,
+            title=title,
+            search=search
+        )
+
+        json_line=json.dumps(jsonable_encoder(workouts))
+        await redis_client.set(cache_key, json_line, ex=60)
+        return workouts
 
 @router.get("/{workout_id}")
 async def get_workouts_by_id(workout_id: int):
@@ -63,6 +84,7 @@ async def update_workout_by_id(
         )
     
     updated_count = await WorkoutRepository.update_workout_by_id(workout_id, workout_data)
+    await clear_workouts_cache(current_user.id)
     return {"status": "update"}
 
 @router.delete("/{workout_id}")
@@ -88,4 +110,5 @@ async def delete_workout_by_id(
         )
     
     await WorkoutRepository.delete_workout_by_id(workout_id)
+    await clear_workouts_cache(current_user.id)
     return {"status": "deleted"}

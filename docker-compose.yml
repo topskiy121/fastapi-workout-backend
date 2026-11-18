@@ -21,6 +21,13 @@ services:
       DATABASE_URL: postgresql+asyncpg://postgres:postgres_password@db:5432/workout_db
     depends_on:
       - db
+  
+  redis:
+    image: redis:alpine
+    container_name: redis_cache
+    restart: always
+    ports:
+      - "6379:6379"
 
 volumes:
   postgres_data:
