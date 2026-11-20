@@ -1,9 +1,10 @@
 from auth import get_current_user
 import json
+import asyncio
 from fastapi.encoders import jsonable_encoder
 from redis_client import redis_client
 from models import UserTable
-from fastapi import APIRouter, HTTPException, status, Depends
+from fastapi import APIRouter, HTTPException, status, Depends, BackgroundTasks
 from schemas import SWorkoutAdd
 from repository import WorkoutRepository
 
@@ -18,10 +19,16 @@ async def clear_workouts_cache(user_id: int):
     if keys:
         await redis_client.delete(*keys)
 
+async def send_workout_notification(email: str, workout_title: str):
+    print(f"Начинаю отправку уведомлния для {email}...")
+    await asyncio.sleep(3)
+    print(f"Уведомление о тренировке '{workout_title}' успешно отправлено!")
+
 @router.post("", status_code=status.HTTP_201_CREATED)
-async def add_workout(workout: SWorkoutAdd, current_user: UserTable=Depends(get_current_user)):
+async def add_workout(workout: SWorkoutAdd, background_tasks: BackgroundTasks, current_user: UserTable=Depends(get_current_user)):
     workout_id = await WorkoutRepository.add_workout(workout, current_user.id)
     await clear_workouts_cache(current_user.id)
+    background_tasks.add_task(send_workout_notification, current_user.email, workout.title)
     return {"ok": True, "workout_id": workout_id}
 
 @router.get("")
