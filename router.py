@@ -61,14 +61,30 @@ async def get_workouts(
         return workouts
 
 @router.get("/{workout_id}")
-async def get_workouts_by_id(workout_id: int):
-    workout = await WorkoutRepository.get_workouts_by_id(workout_id)
-    if workout is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, 
-            detail="Workout not found"
-        )
-    return workout
+async def get_workouts_by_id(
+    workout_id: int,
+    current_user: UserTable=Depends(get_current_user)):
+    cache_key=f"workouts:{current_user.id}:item:{workout_id}"
+    cached_data=await redis_client.get(cache_key)
+    if cached_data is not None:
+        print("CACHE HIT")
+        return json.loads(cached_data)
+    else:
+        print("CACHE MISS")
+        workout = await WorkoutRepository.get_workouts_by_id(workout_id)
+        if workout is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, 
+                detail="Workout not found"
+            )
+        if workout.user_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, 
+                detail="You do not have permission to view this workout."
+            )
+        json_line=json.dumps(jsonable_encoder(workout))
+        await redis_client.set(cache_key, json_line, ex=60)
+        return workout
 
 @router.put("/{workout_id}")
 async def update_workout_by_id(
