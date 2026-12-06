@@ -1,3 +1,5 @@
+from celery_app import celery_app
+from celery.result import AsyncResult
 from celery_app import send_celery_notification
 from auth import get_current_user
 import json
@@ -29,8 +31,21 @@ async def send_workout_notification(email: str, workout_title: str):
 async def add_workout(workout: SWorkoutAdd, background_tasks: BackgroundTasks, current_user: UserTable=Depends(get_current_user)):
     workout_id = await WorkoutRepository.add_workout(workout, current_user.id)
     await clear_workouts_cache(current_user.id)
-    send_celery_notification.delay(current_user.email, workout.title)
-    return {"ok": True, "workout_id": workout_id}
+    task=send_celery_notification.delay(current_user.email, workout.title)
+    return {"ok": True, "workout_id": workout_id, "task_id": task.id}
+
+@router.get("/tasks/{task_id}")
+async def tas_id(task_id: str):
+    task_result=AsyncResult(task_id, app=celery_app)
+    if task_result.status == "SUCCESS":
+        result=task_result.result
+    else:
+        result=None
+    return {
+        "task_id": task_result.id,
+        "status": task_result.status,
+        "result": result
+        }
 
 @router.get("")
 async def get_workouts(
